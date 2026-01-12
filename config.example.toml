@@ -1,0 +1,25 @@
+# Concierge Configuration
+
+[server]
+host = "0.0.0.0"
+port = 8080
+
+[database]
+# Defaults to ~/.local/share/concierge/concierge.db on Linux
+# or ~/Library/Application Support/concierge/concierge.db on macOS
+# path = "/path/to/concierge.db"
+
+[ollama]
+url = "http://localhost:11434"
+model = "deepseek-r1:32b"
+
+[goose]
+# Provider for Goose agent: "anthropic" or "ollama"
+# - anthropic: requires ANTHROPIC_API_KEY env var
+# - ollama: uses the ollama.url and ollama.model settings above
+provider = "anthropic"
+
+# Optional: override the model (defaults depend on provider)
+# - anthropic default: claude-haiku-4-5-20251001
+# - ollama default: uses [ollama].model setting
+# model = "claude-sonnet-4-20250514"

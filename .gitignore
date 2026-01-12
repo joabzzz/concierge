@@ -1,0 +1,34 @@
+# Build artifacts
+/target
+
+# Environment and secrets
+.env
+.env.*
+*.pem
+*.key
+config.toml
+
+# Database
+*.db
+*.db-shm
+*.db-wal
+
+# Node/Playwright
+node_modules/
+playwright-report/
+test-results/
+package-lock.json
+
+# IDE
+.idea/
+.vscode/
+*.swp
+*.swo
+*~
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Logs
+*.log

@@ -1,0 +1,182 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Agent Lab</title>
+    <link rel="stylesheet" href="style.css" />
+  </head>
+  <body>
+    <div class="container">
+      <header>
+        <h1>Agent Lab</h1>
+        <div class="header-actions">
+          <div id="status" class="status"></div>
+          <button class="theme-toggle" onclick="toggleTheme()">Light</button>
+        </div>
+      </header>
+
+      <main>
+        <section class="panel">
+          <h2>Submit Task</h2>
+          <form id="task-form">
+            <textarea
+              id="goal"
+              placeholder="Describe what you want to accomplish..."
+              rows="3"
+            ></textarea>
+            <div class="form-row">
+              <select id="automation-select">
+                <option value="">Auto-detect agent</option>
+              </select>
+              <button type="submit">Submit</button>
+            </div>
+          </form>
+        </section>
+
+        <section class="panel" id="containers-panel">
+          <h2>Active Containers</h2>
+          <div id="containers-list" class="list"></div>
+        </section>
+
+        <section class="panel">
+          <h2>Tasks</h2>
+          <div class="tabs">
+            <button class="tab active" data-status="">All</button>
+            <button class="tab" data-status="pending">Pending</button>
+            <button class="tab" data-status="running">Running</button>
+            <button class="tab" data-status="completed">Completed</button>
+            <button class="tab" data-status="failed">Failed</button>
+          </div>
+          <div id="tasks-list" class="list"></div>
+        </section>
+
+        <!-- Automations hidden for now
+                <section class="panel" id="automations-panel">
+                    <h2>Automations</h2>
+                    <div id="automations-list" class="automations-grid"></div>
+                    <button id="new-automation-btn" class="secondary-btn">
+                        + New Automation
+                    </button>
+                </section>
+                -->
+
+        <div id="automation-modal" class="modal" style="display: none">
+          <div class="modal-content">
+            <h3 id="modal-title">Edit Automation</h3>
+            <form id="automation-form">
+              <input type="hidden" id="automation-id" />
+              <div class="form-group">
+                <label for="automation-name">Name</label>
+                <input type="text" id="automation-name" required />
+              </div>
+              <div class="form-group">
+                <label for="automation-description">Description</label>
+                <input type="text" id="automation-description" />
+              </div>
+              <div class="form-group">
+                <label for="automation-image">Container Image</label>
+                <input
+                  type="text"
+                  id="automation-image"
+                  value="concierge-base:latest"
+                />
+              </div>
+              <div class="form-group">
+                <label for="automation-prompt">System Prompt</label>
+                <textarea id="automation-prompt" rows="12" required></textarea>
+              </div>
+              <div class="modal-actions">
+                <button
+                  type="button"
+                  id="cancel-automation"
+                  class="secondary-btn"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  id="delete-automation"
+                  class="danger-btn"
+                  style="display: none"
+                >
+                  Delete
+                </button>
+                <button type="submit">Save</button>
+              </div>
+            </form>
+          </div>
+        </div>
+
+        <section class="panel" id="chain-panel" style="display: none">
+          <h2>Chain Log</h2>
+          <div id="chain-log" class="chain-log"></div>
+        </section>
+
+        <section class="panel" id="logs-panel" style="display: none">
+          <h2>Container Logs</h2>
+          <pre id="container-logs" class="logs"></pre>
+        </section>
+      </main>
+    </div>
+
+    <!-- Edit Container Modal -->
+    <div id="edit-modal" class="modal" style="display: none">
+      <div class="modal-content">
+        <h3 id="edit-modal-title">Edit Project</h3>
+        <form id="edit-form">
+          <input type="hidden" id="edit-container-id" />
+          <input type="hidden" id="edit-task-id" />
+          <div class="form-group">
+            <label for="edit-feedback">Describe changes you want</label>
+            <textarea
+              id="edit-feedback"
+              rows="6"
+              placeholder="e.g., Add dark mode, change the color scheme, fix the button alignment..."
+            ></textarea>
+          </div>
+          <div class="modal-actions">
+            <button type="button" id="cancel-edit" class="secondary-btn">
+              Cancel
+            </button>
+            <button type="submit">Send Feedback</button>
+          </div>
+        </form>
+      </div>
+    </div>
+
+    <!-- Shell Access Modal -->
+    <div id="shell-modal" class="modal" style="display: none">
+      <div class="modal-content">
+        <h3>Shell Access</h3>
+        <p class="shell-info">
+          Run this command in your terminal to access the container:
+        </p>
+        <div class="shell-command-box">
+          <code id="shell-command"></code>
+        </div>
+        <p class="shell-container-info">
+          Container: <strong id="shell-container-name"></strong>
+        </p>
+        <div class="modal-actions">
+          <button
+            type="button"
+            onclick="closeShellModal()"
+            class="secondary-btn"
+          >
+            Close
+          </button>
+          <button
+            type="button"
+            id="copy-shell-btn"
+            onclick="copyShellCommand()"
+          >
+            Copy
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <script src="app.js"></script>
+  </body>
+</html>
