@@ -37,12 +37,14 @@ ENV PATH="/root/.cargo/bin:${PATH}"
 RUN curl -LsSf https://astral.sh/uv/install.sh | sh
 ENV PATH="/root/.local/bin:${PATH}"
 
-# Install Goose CLI (manual install to skip interactive config)
+# Install Goose CLI (fetch latest release from GitHub)
 RUN ARCH=$(uname -m) && \
     if [ "$ARCH" = "aarch64" ]; then GOOSE_ARCH="aarch64-unknown-linux-gnu"; \
     elif [ "$ARCH" = "x86_64" ]; then GOOSE_ARCH="x86_64-unknown-linux-gnu"; \
     else echo "Unsupported arch: $ARCH" && exit 1; fi && \
-    curl -fsSL "https://github.com/block/goose/releases/download/stable/goose-${GOOSE_ARCH}.tar.bz2" | \
+    GOOSE_VERSION=$(curl -sI https://github.com/block/goose/releases/latest | grep -i ^location: | sed 's|.*/tag/||;s/\r//') && \
+    echo "Installing Goose ${GOOSE_VERSION} for ${GOOSE_ARCH}" && \
+    curl -fsSL "https://github.com/block/goose/releases/download/${GOOSE_VERSION}/goose-${GOOSE_ARCH}.tar.bz2" | \
     tar -xjf - -C /tmp && \
     mv /tmp/goose /root/.local/bin/goose && \
     chmod +x /root/.local/bin/goose && \
@@ -61,11 +63,9 @@ ENV PATH="/opt/venv/bin:${PATH}"
 # Create workspace
 WORKDIR /workspace
 
-# Create default Goose config (can be overridden at runtime)
+# Create default Goose config (overridden at runtime via env vars)
 RUN mkdir -p /root/.config/goose && \
-    echo 'GOOSE_PROVIDER: "anthropic"' > /root/.config/goose/config.yaml && \
-    echo 'GOOSE_MODEL: "claude-haiku-4-5-20251001"' >> /root/.config/goose/config.yaml && \
-    echo 'GOOSE_MODE: "auto"' >> /root/.config/goose/config.yaml && \
+    echo 'GOOSE_MODE: "auto"' > /root/.config/goose/config.yaml && \
     echo '' >> /root/.config/goose/config.yaml && \
     echo 'extensions:' >> /root/.config/goose/config.yaml && \
     echo '  developer:' >> /root/.config/goose/config.yaml && \
@@ -83,9 +83,9 @@ RUN chmod +x /entrypoint.sh
 EXPOSE 8000
 
 # Environment variables set at runtime:
-# - ANTHROPIC_API_KEY: API key for Claude (used by Goose)
-# - GOOSE_PROVIDER: anthropic
-# - GOOSE_MODEL: claude-haiku-4-5-20251001
+# - GOOSE_PROVIDER: ollama or anthropic
+# - GOOSE_MODEL: model name (e.g. qwen2.5-coder:32b)
+# - ANTHROPIC_API_KEY: required only when GOOSE_PROVIDER=anthropic
 # - ORCHESTRATOR_URL: http://host.docker.internal:8080
 # - TASK_ID: uuid
 # - CONTAINER_ID: uuid

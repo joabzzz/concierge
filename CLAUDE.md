@@ -82,7 +82,7 @@ provider = "anthropic"  # or "ollama"
 
 [ollama]
 url = "http://localhost:11434"
-model = "deepseek-r1:32b"
+model = "gpt-oss:20b"
 ```
 
 **Provider Options:**

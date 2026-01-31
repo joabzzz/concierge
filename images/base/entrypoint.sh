@@ -75,9 +75,13 @@ extensions:
     type: builtin
 EOF
 
-# Goose settings for headless mode
+# Goose settings for headless mode - auto mode means tools execute without approval
 export GOOSE_MODE=auto
 export GOOSE_CLI_MIN_PRIORITY=0
+
+# Verify mode is set
+echo "Goose mode: $GOOSE_MODE"
+goose configure 2>/dev/null || true
 
 # Report start with verification info
 curl -s -X POST "${ORCHESTRATOR_URL}/api/containers/${CONTAINER_ID}/report" \
@@ -98,49 +102,50 @@ if command -v bd &> /dev/null; then
 fi
 
 # Build the goal prompt with instructions
-FULL_PROMPT="You are an autonomous agent completing a task.
+FULL_PROMPT="GOAL: ${GOAL}
 
-GOAL: ${GOAL}
+You MUST immediately start creating files. Do NOT just make a plan or todo list.
 
-WORKSPACE:
-- Working directory: /workspace
-- Output directory: /workspace/output (put ALL deliverables here)
-- For web projects: create index.html as the entry point
+Write all files to /workspace/output/. For web projects, create index.html as the entry point.
 
-TOOLING:
-- Python: ALWAYS use 'uv' for Python projects
-  - Create projects: uv init myproject
-  - Add dependencies: uv add package_name
-  - Run scripts: uv run python script.py
-  - Run commands: uv run pytest, uv run black, etc.
-  - NEVER use pip, python3 -m pip, or bare python3 commands
-- Node.js: Use pnpm (preferred), npm, or npx
-- Rust: Use cargo
+CRITICAL: Do NOT run 'rm -rf /workspace/output' or recreate the output directory. It is a mounted volume. Just write files directly into it.
 
-INSTRUCTIONS:
-1. Break down the goal into phases
-2. Work through each phase systematically
-3. Create all files in /workspace/output/
-4. Test your work before finishing
-5. Ensure everything is complete and functional
+Tooling: Use 'uv' for Python (never pip), pnpm/npm for Node.js, cargo for Rust.
 
-IMPORTANT:
-- Do NOT start any servers or long-running processes
-- Create complete, working deliverables
-- For web apps, ensure they work as standalone HTML/CSS/JS
-- For Python projects, always use uv (never pip or bare python3)
+RULES:
+- Do NOT start servers or long-running processes
+- Do NOT just plan - actually create the files NOW
+- Create complete, fully functional deliverables
+- For web apps, use inline CSS/JS in a single HTML file when possible
+- Make sure all features actually work (event handlers, game logic, etc.)
 
-Begin working on the goal now."
+Start writing code immediately."
 
-# Run Goose in headless mode
-goose run --no-session -t "$FULL_PROMPT" 2>&1 | tee /workspace/agent_output.log
+# Run Goose in headless mode with developer extension enabled
+goose run --no-session \
+    --with-builtin developer \
+    --provider "${GOOSE_PROVIDER}" \
+    --model "${GOOSE_MODEL}" \
+    --max-turns 30 \
+    --debug \
+    -t "$FULL_PROMPT" 2>&1 | tee /workspace/agent_output.log
 EXIT_CODE=${PIPESTATUS[0]}
+
+# Safety net: if the agent broke the bind mount by rm -rf'ing /workspace/output,
+# the files end up in the container filesystem. Check and recover.
+MOUNT_DEVICE=$(stat -c %d /workspace/output 2>/dev/null || echo "0")
+PARENT_DEVICE=$(stat -c %d /workspace 2>/dev/null || echo "0")
+if [ "$MOUNT_DEVICE" = "$PARENT_DEVICE" ] && [ "$MOUNT_DEVICE" != "0" ]; then
+    echo "WARNING: Bind mount may have been broken. Checking for orphaned files..."
+    # The mount was likely destroyed and recreated - files are lost to host
+    # Nothing we can recover here, but log it
+fi
+
+# Count files created
+FILE_COUNT=$(find /workspace/output -type f 2>/dev/null | wc -l)
 
 # Report completion or error
 if [ $EXIT_CODE -eq 0 ]; then
-    # Count files created
-    FILE_COUNT=$(find /workspace/output -type f 2>/dev/null | wc -l)
-
     curl -s -X POST "${ORCHESTRATOR_URL}/api/containers/${CONTAINER_ID}/report" \
         -H "Content-Type: application/json" \
         -d "{\"entry_type\": \"complete\", \"content\": {\"summary\": \"Task completed\", \"files_created\": ${FILE_COUNT}}, \"reasoning\": \"Goose finished successfully\"}" || true
@@ -159,20 +164,24 @@ ls -la /workspace/output/ 2>/dev/null || true
 echo ""
 echo "=== Agent finished with exit code $EXIT_CODE ==="
 
-# Start a simple HTTP server to serve the output files
-# This keeps the container running so you can view the results
-if [ "$EXIT_CODE" -eq 0 ] && [ -d "/workspace/output" ] && [ "$(ls -A /workspace/output 2>/dev/null)" ]; then
-    echo ""
-    echo "========================================"
-    echo "=== Starting HTTP server on port 8000 ==="
-    echo "========================================"
-    echo ""
-    echo "View your app at: http://localhost:8000"
-    echo "(Container will stay running until you stop it)"
-    echo ""
-    cd /workspace/output
-    # Use python from /opt/venv (already in PATH)
-    python -m http.server 8000
-else
-    exit $EXIT_CODE
+# Re-check file count after Goose run (files may have been created)
+FILE_COUNT=$(find /workspace/output -type f 2>/dev/null | wc -l)
+
+# Always start HTTP server to keep container visible in the UI.
+# Serves output files if any exist, otherwise a status page.
+if [ "$FILE_COUNT" -eq 0 ]; then
+    mkdir -p /workspace/output
+    cat > /workspace/output/index.html << 'STATUSEOF'
+<!DOCTYPE html><html><body style="background:#1a1a2e;color:#eee;font-family:monospace;padding:2em">
+<h1>Agent completed but produced no output files.</h1>
+<p>Check container logs for details.</p>
+</body></html>
+STATUSEOF
 fi
+
+echo ""
+echo "========================================"
+echo "=== Starting HTTP server on port 8000 ==="
+echo "========================================"
+cd /workspace/output
+python -m http.server 8000

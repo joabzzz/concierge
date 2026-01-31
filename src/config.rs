@@ -116,7 +116,7 @@ fn default_ollama_url() -> String {
 }
 
 fn default_model() -> String {
-    "llama2-uncensored:7b".to_string()
+    "gpt-oss:20b".to_string()
 }
 
 impl Default for Config {

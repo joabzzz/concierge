@@ -280,7 +280,7 @@ async function renderContainers(containers) {
     const taskComplete = c.task_status === "completed";
     const taskFailed = c.task_status === "failed";
     const agentWorking = containerUp && !taskComplete && !taskFailed;
-    const model = "Haiku";
+    const model = c.model || "Agent";
 
     // Calculate elapsed time from container created timestamp
     let elapsedStr = "";
@@ -335,8 +335,8 @@ async function renderContainers(containers) {
                 ${hasPort ? `<button class="view-app-btn" onclick="viewApp(${c.port})">View App</button>` : ""}
                 <button onclick="viewContainerOutputs('${c.id}')">Open</button>
                 <button class="edit-btn" onclick="openEditModal('${c.id}', '${c.task_id || ""}', '${escapeHtml(title).replace(/'/g, "\\'")}')">Edit</button>
-                ${isRunning ? `<button class="shell-btn" onclick="openShell('${c.id}')">Shell</button>` : ""}
-                ${isRunning ? `<button class="stop" onclick="stopContainer('${c.id}')">Stop</button>` : ""}
+                ${containerUp ? `<button class="shell-btn" onclick="openShell('${c.id}')">Shell</button>` : ""}
+                ${containerUp ? `<button class="stop" onclick="stopContainer('${c.id}')">Stop</button>` : ""}
             </div>
         </div>
     `;
