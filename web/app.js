@@ -5,6 +5,8 @@ let selectedTaskId = null;
 let selectedContainerId = null;
 let dockerAvailable = false;
 let automations = [];
+let chainEventSource = null;
+let chainEntries = [];
 
 // Theme management
 function toggleTheme() {
@@ -347,7 +349,14 @@ async function renderContainers(containers) {
 }
 
 async function selectTask(taskId) {
+  // Close previous SSE connection if switching tasks
+  if (chainEventSource) {
+    chainEventSource.close();
+    chainEventSource = null;
+  }
+
   selectedTaskId = taskId;
+  chainEntries = [];
 
   // Update UI selection
   document.querySelectorAll(".task-item").forEach((el) => {
@@ -361,13 +370,44 @@ async function selectTask(taskId) {
   // Hide logs panel
   document.getElementById("logs-panel").style.display = "none";
 
+  // First, fetch existing chain entries
   try {
     const res = await fetch(`${API}/tasks/${taskId}/chain`);
-    const chain = await res.json();
-    renderChain(chain);
+    chainEntries = await res.json();
+    renderChain(chainEntries);
   } catch (e) {
     console.error("Failed to fetch chain:", e);
   }
+
+  // Open SSE stream for live updates
+  chainEventSource = new EventSource(`${API}/tasks/${taskId}/chain/stream`);
+  chainEventSource.onmessage = (event) => {
+    try {
+      const data = JSON.parse(event.data);
+      if (data.done) {
+        chainEventSource.close();
+        chainEventSource = null;
+        // Final refresh to get terminal state
+        fetchTasks();
+        fetchContainers();
+        return;
+      }
+      // Check if this entry is already in our list (by id)
+      if (!chainEntries.find((e) => e.id === data.id)) {
+        chainEntries.push(data);
+        renderChain(chainEntries);
+      }
+    } catch (e) {
+      // Ignore keepalive comments and parse errors
+    }
+  };
+  chainEventSource.onerror = () => {
+    // SSE connection lost - fall back to polling on next interval
+    if (chainEventSource) {
+      chainEventSource.close();
+      chainEventSource = null;
+    }
+  };
 }
 
 function renderChain(chain) {
@@ -948,15 +988,27 @@ document.getElementById("edit-modal").addEventListener("click", (e) => {
   }
 });
 
-// Poll for updates
+// Poll for updates (tasks/containers list only - chain uses SSE)
 setInterval(() => {
   fetchStatus();
   fetchTasks();
   fetchContainers();
-  if (selectedTaskId) {
-    selectTask(selectedTaskId);
+  // Only poll chain if SSE is not connected
+  if (selectedTaskId && !chainEventSource) {
+    refreshChain(selectedTaskId);
   }
   if (selectedContainerId) {
     viewContainerLogs(selectedContainerId);
   }
-}, 5000);
+}, 2000);
+
+// Lightweight chain refresh without re-establishing SSE
+async function refreshChain(taskId) {
+  try {
+    const res = await fetch(`${API}/tasks/${taskId}/chain`);
+    chainEntries = await res.json();
+    renderChain(chainEntries);
+  } catch (e) {
+    console.error("Failed to refresh chain:", e);
+  }
+}

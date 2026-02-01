@@ -15,5 +15,8 @@ RUN cargo install cargo-watch cargo-edit
 # Install additional Node tools
 RUN npm install -g eslint prettier tailwindcss
 
+# Install Agent Skills (https://agentskills.io)
+RUN git clone --depth 1 https://github.com/anthropics/skills.git /opt/agent-skills
+
 # Workspace is inherited from base
 WORKDIR /workspace

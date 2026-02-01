@@ -10,6 +10,7 @@ use axum::{
     http::{StatusCode, header},
     response::{IntoResponse, Response},
 };
+use futures::stream;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -123,6 +124,72 @@ pub async fn get_task_chain(
 ) -> ApiResult<Vec<db::ChainEntry>> {
     let chain = db::get_task_chain(&state.pool, &id).await?;
     Ok(Json(chain))
+}
+
+/// SSE endpoint: streams new chain entries for a task in real-time
+pub async fn stream_task_chain(State(state): State<AppState>, Path(id): Path<String>) -> Response {
+    struct SseState {
+        pool: sqlx::SqlitePool,
+        task_id: String,
+        last_seq: i64,
+        done: bool,
+    }
+
+    let initial = SseState {
+        pool: state.pool.clone(),
+        task_id: id,
+        last_seq: -1,
+        done: false,
+    };
+
+    let event_stream = stream::unfold(initial, |mut state| async move {
+        if state.done {
+            return None;
+        }
+
+        tokio::time::sleep(tokio::time::Duration::from_millis(500)).await;
+
+        let mut data = String::new();
+
+        // Query for new entries since last_seq
+        if let Ok(entries) = sqlx::query_as::<_, db::ChainEntry>(
+            "SELECT * FROM chain_log WHERE task_id = ? AND sequence_num > ? ORDER BY sequence_num ASC",
+        )
+        .bind(&state.task_id)
+        .bind(state.last_seq)
+        .fetch_all(&state.pool)
+        .await
+        {
+            for entry in &entries {
+                state.last_seq = entry.sequence_num;
+                if let Ok(json) = serde_json::to_string(&entry) {
+                    data.push_str(&format!("data: {}\n\n", json));
+                }
+            }
+        }
+
+        // Check if task is terminal
+        if let Ok(Some(task)) = db::get_task(&state.pool, &state.task_id).await {
+            let status = task.status.as_str();
+            if status == "completed" || status == "failed" || status == "cancelled" {
+                data.push_str("data: {\"done\":true}\n\n");
+                state.done = true;
+            }
+        }
+
+        if data.is_empty() {
+            data.push_str(": keepalive\n\n");
+        }
+
+        Some((Ok::<_, std::convert::Infallible>(data), state))
+    });
+
+    Response::builder()
+        .header(header::CONTENT_TYPE, "text/event-stream")
+        .header(header::CACHE_CONTROL, "no-cache")
+        .header("X-Accel-Buffering", "no")
+        .body(Body::from_stream(event_stream))
+        .unwrap()
 }
 
 // Chain handlers

@@ -101,8 +101,47 @@ if command -v bd &> /dev/null; then
     echo "Beads initialized for task tracking"
 fi
 
+# Discover Agent Skills if available
+SKILLS_BLOCK=""
+SKILLS_DIR="/opt/agent-skills/skills"
+if [ -d "$SKILLS_DIR" ]; then
+    echo "Discovering Agent Skills..."
+    SKILLS_BLOCK="<available_skills>"
+    for skill_dir in "$SKILLS_DIR"/*/; do
+        skill_md="${skill_dir}SKILL.md"
+        if [ -f "$skill_md" ]; then
+            skill_name=$(sed -n 's/^name: *//p' "$skill_md" | head -1 | tr -d '"' | tr -d "'")
+            skill_desc=$(sed -n 's/^description: *//p' "$skill_md" | head -1 | tr -d '"' | tr -d "'")
+            if [ -n "$skill_name" ] && [ -n "$skill_desc" ]; then
+                SKILLS_BLOCK="${SKILLS_BLOCK}
+  <skill>
+    <name>${skill_name}</name>
+    <description>${skill_desc}</description>
+    <location>${skill_md}</location>
+  </skill>"
+                echo "  Found skill: ${skill_name}"
+            fi
+        fi
+    done
+    SKILLS_BLOCK="${SKILLS_BLOCK}
+</available_skills>"
+    SKILL_COUNT=$(echo "$SKILLS_BLOCK" | grep -c "<name>")
+    echo "Loaded ${SKILL_COUNT} skills"
+fi
+
+# Build skills instructions if any were found
+SKILLS_INSTRUCTIONS=""
+if [ -n "$SKILLS_BLOCK" ] && [ "$SKILLS_BLOCK" != "<available_skills>
+</available_skills>" ]; then
+    SKILLS_INSTRUCTIONS="
+${SKILLS_BLOCK}
+
+You have access to Agent Skills listed above. When a task matches a skill's description, read the full SKILL.md file at the given location (e.g. cat <location>) to get detailed instructions, then follow them. Skills may include scripts, references, and assets in sibling directories you can use."
+fi
+
 # Build the goal prompt with instructions
 FULL_PROMPT="GOAL: ${GOAL}
+${SKILLS_INSTRUCTIONS}
 
 You MUST immediately start creating files. Do NOT just make a plan or todo list.
 
@@ -121,15 +160,146 @@ RULES:
 
 Start writing code immediately."
 
-# Run Goose in headless mode with developer extension enabled
+# Report chain entries from Goose's stream-json output
+report_chain_entry() {
+    local entry_type="$1"
+    local content="$2"
+    local reasoning="$3"
+    curl -s -X POST "${ORCHESTRATOR_URL}/api/containers/${CONTAINER_ID}/report" \
+        -H "Content-Type: application/json" \
+        -d "{\"entry_type\": \"${entry_type}\", \"content\": ${content}, \"reasoning\": ${reasoning}}" || true
+}
+
+# Run Goose in headless mode with stream-json for structured output parsing
+# Use a helper script to buffer and parse the stream, avoiding per-token chain entries
+cat > /tmp/parse_goose_stream.sh << 'PARSE_EOF'
+#!/bin/bash
+# Buffers assistant text across streamed chunks and flushes as a single
+# "think" entry when the role/type changes (e.g. tool_use or tool result).
+
+ORCHESTRATOR_URL="$1"
+CONTAINER_ID="$2"
+
+post_entry() {
+    local etype="$1" content="$2"
+    curl -s -X POST "${ORCHESTRATOR_URL}/api/containers/${CONTAINER_ID}/report" \
+        -H "Content-Type: application/json" \
+        -d "{\"entry_type\":\"${etype}\",\"content\":${content},\"reasoning\":null}" || true
+}
+
+flush_think() {
+    if [ -n "$THINK_BUF" ] && [ ${#THINK_BUF} -gt 5 ]; then
+        local summary
+        summary=$(printf '%s' "$THINK_BUF" | head -c 800 | jq -Rs '.')
+        post_entry "think" "{\"message\":${summary}}"
+    fi
+    THINK_BUF=""
+}
+
+THINK_BUF=""
+LAST_TOOL_RESULT=""
+
+while IFS= read -r line; do
+    echo "$line" >> /workspace/agent_output.log
+    [ -z "$line" ] && continue
+
+    event_type=$(echo "$line" | jq -r '.type // empty' 2>/dev/null)
+    [ -z "$event_type" ] && continue
+
+    case "$event_type" in
+        message)
+            role=$(echo "$line" | jq -r '.message.role // "unknown"' 2>/dev/null)
+            content_type=$(echo "$line" | jq -r '(.message.content[0].type // "text")' 2>/dev/null)
+
+            if [ "$role" = "assistant" ]; then
+                case "$content_type" in
+                    tool_use)
+                        # Flush any buffered thinking before reporting tool use
+                        flush_think
+
+                        # Report each tool_use block in this message
+                        tool_count=$(echo "$line" | jq '[.message.content[] | select(.type=="tool_use")] | length' 2>/dev/null)
+                        i=0
+                        while [ "$i" -lt "${tool_count:-0}" ]; do
+                            tool_name=$(echo "$line" | jq -r ".message.content[$i].name // \"tool\"" 2>/dev/null)
+                            tool_input=$(echo "$line" | jq -c ".message.content[$i].input // {}" 2>/dev/null)
+                            # Truncate large inputs (e.g. file writes)
+                            if [ ${#tool_input} -gt 1000 ]; then
+                                tool_input=$(echo "$tool_input" | head -c 1000 | jq -Rs '.')
+                                post_entry "execute" "{\"action\":\"${tool_name}\",\"input_preview\":${tool_input}}"
+                            else
+                                post_entry "execute" "{\"action\":\"${tool_name}\",\"input\":${tool_input}}"
+                            fi
+                            i=$((i + 1))
+                        done
+                        ;;
+                    *)
+                        # Accumulate assistant text into buffer
+                        text=$(echo "$line" | jq -r '[.message.content[] | select(.type=="text") | .text] | join("")' 2>/dev/null)
+                        if [ -n "$text" ]; then
+                            THINK_BUF="${THINK_BUF}${text}"
+                        fi
+                        ;;
+                esac
+            elif [ "$role" = "tool" ]; then
+                # Flush thinking before tool results
+                flush_think
+
+                # Summarise tool result (first 300 chars)
+                result_text=$(echo "$line" | jq -r '[.message.content[] | select(.type=="text") | .text] | join("")' 2>/dev/null | head -c 300)
+                if [ -n "$result_text" ]; then
+                    # Deduplicate consecutive identical tool results
+                    if [ "$result_text" != "$LAST_TOOL_RESULT" ]; then
+                        result_json=$(printf '%s' "$result_text" | jq -Rs '.')
+                        post_entry "execute" "{\"result\":${result_json}}"
+                        LAST_TOOL_RESULT="$result_text"
+                    fi
+                fi
+            fi
+            ;;
+        notification)
+            flush_think
+            notif_msg=$(echo "$line" | jq -r '.log.message // .progress.message // "progress"' 2>/dev/null)
+            progress=$(echo "$line" | jq -r '.progress.progress // empty' 2>/dev/null)
+            if [ -n "$progress" ]; then
+                notif_json=$(printf '%s' "$notif_msg" | jq -Rs '.')
+                post_entry "checkpoint" "{\"message\":${notif_json},\"progress\":${progress}}"
+            fi
+            ;;
+        error)
+            flush_think
+            err_msg=$(echo "$line" | jq -r '.error // "unknown error"' 2>/dev/null)
+            err_json=$(printf '%s' "$err_msg" | jq -Rs '.')
+            post_entry "error" "{\"error\":${err_json}}"
+            ;;
+        complete)
+            flush_think
+            ;;
+    esac
+done
+
+# Flush any remaining buffered text
+flush_think
+PARSE_EOF
+chmod +x /tmp/parse_goose_stream.sh
+
+# Disable set -e for the pipeline so we can capture PIPESTATUS
+set +e
 goose run --no-session \
     --with-builtin developer \
     --provider "${GOOSE_PROVIDER}" \
     --model "${GOOSE_MODEL}" \
     --max-turns 30 \
-    --debug \
-    -t "$FULL_PROMPT" 2>&1 | tee /workspace/agent_output.log
+    --output-format stream-json \
+    -t "$FULL_PROMPT" 2>/workspace/goose_stderr.log \
+    | bash /tmp/parse_goose_stream.sh "$ORCHESTRATOR_URL" "$CONTAINER_ID"
 EXIT_CODE=${PIPESTATUS[0]}
+set -e
+
+# Also capture stderr for debugging
+if [ -f /workspace/goose_stderr.log ]; then
+    cat /workspace/goose_stderr.log >> /workspace/agent_output.log
+fi
 
 # Safety net: if the agent broke the bind mount by rm -rf'ing /workspace/output,
 # the files end up in the container filesystem. Check and recover.

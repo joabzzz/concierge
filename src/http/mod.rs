@@ -19,6 +19,7 @@ pub fn create_router(state: AppState) -> Router {
         .route("/tasks/{id}", get(handlers::get_task))
         .route("/tasks/{id}", delete(handlers::cancel_task))
         .route("/tasks/{id}/chain", get(handlers::get_task_chain))
+        .route("/tasks/{id}/chain/stream", get(handlers::stream_task_chain))
         .route("/tasks/{id}/revise", post(handlers::revise_task))
         // Automations
         .route("/automations", get(handlers::list_automations))

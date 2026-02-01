@@ -68,6 +68,10 @@ images/
 - Beads integration for task tracking (when available)
 - Goose uses Anthropic Claude as the LLM provider
 - Shell access button for debugging running containers
+- Agent Skills (agentskills.io) baked into code image
+- Goose stream-json output parsed into chain entries (think, execute, checkpoint)
+- SSE endpoint (`/api/tasks/:id/chain/stream`) for live chain updates
+- Frontend uses EventSource for real-time chain streaming (2s polling fallback)
 
 ## Configuration
 
@@ -103,6 +107,7 @@ GET    /api/tasks              # List tasks (?status=pending|running|completed|f
 GET    /api/tasks/:id          # Get task details
 DELETE /api/tasks/:id          # Cancel task
 GET    /api/tasks/:id/chain    # Get chain log for task
+GET    /api/tasks/:id/chain/stream  # SSE stream of new chain entries
 POST   /api/tasks/:id/revise   # Send feedback to revise completed task
 
 # Automations
